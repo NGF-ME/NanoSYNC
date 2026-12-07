@@ -1,0 +1,5 @@
+build/
+apps/*/build/
+.DS_Store
+._*
+__pycache__/

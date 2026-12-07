@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>	<string>org.nano7.musicsync</string>
+	<key>CFBundleName</key>		<string>MusicSync</string>
+	<key>CFBundleExecutable</key>	<string>musicsync</string>
+	<key>HBAppKind</key>			<integer>1</integer>
+	<key>HBIconGlyph</key>		<string>arrows-rotate</string>
+	<key>HBIconColor</key>		<string>#1d4ed8</string>
+</dict>
+</plist>
