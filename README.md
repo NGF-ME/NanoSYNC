@@ -126,3 +126,9 @@ make stress VOL=/path/to/volume GUID=000A27XXXXXXXXXX MP3=/path/to/any.mp3
 ```
 
 测试覆盖：首次同步、重复同步无变化、删除/更新/重复提升、在每一个写入的文件上模拟写入失败（资料库必须完整回滚或完整写入、状态不丢失）、状态文件丢失时不删除任何歌曲，文件名只差大小写时视为同一个文件（FAT 不区分大小写），空资料库（先全部删掉、再加入、再删空），以及分轮同步（每轮 3 首直到完成、结果与一次同步相同；推迟到下一轮的更新不会先删掉旧版本）。每一步都用 `tools/ipod_import.py` 的 Python 实现独立校验签名、SQLite 完整性、曲目数和排序。
+
+## 许可
+
+Apache License 2.0，见 [LICENSE](LICENSE) 和 [NOTICE](NOTICE)。
+
+本项目与 Apple Inc. 无关，也未获其认可。iPod 和 iTunes 是 Apple Inc. 的商标。

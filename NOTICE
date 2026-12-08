@@ -1,0 +1,14 @@
+NanoSYNC
+Copyright 2026 The NanoSYNC Authors
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This repository contains only NanoSYNC's own source. Building it uses parts of
+the nano7 workspace that are not included here and keep their own licenses:
+NanoNET (Apache-2.0, https://github.com/NGF-ME/NanoNET), which brings the libc,
+LVGL (MIT) and the NanoApp build rules; NanoApps
+(https://github.com/nfzerox/NanoApps); SQLite (public domain); and the
+library-signing code in common/ipodlib.
+
+This project is not affiliated with or endorsed by Apple Inc.
+iPod and iTunes are trademarks of Apple Inc.
