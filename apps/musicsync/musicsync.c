@@ -279,6 +279,7 @@ static void update_summary(void)
     if (!s_plan_ok) { set_text(s_summary, ""); return; }
     const int *c = s_plan.count;
     int n = snprintf(t, sizeof t, "已存在 %d  待添加 %d", c[MS_E_SYNCED], c[MS_E_ADD]);
+    if (s_plan.ncm_pending) n += snprintf(t + n, sizeof t - n, "（网易云 %d）", s_plan.ncm_pending);
     if (c[MS_E_UPDATE]) n += snprintf(t + n, sizeof t - n, "  待更新 %d", c[MS_E_UPDATE]);
     n += snprintf(t + n, sizeof t - n, "  待删除 %d", c[MS_E_DELETE]);
     if (c[MS_E_DUP]) n += snprintf(t + n, sizeof t - n, "\n已有(非本 app) %d", c[MS_E_DUP]);
@@ -568,6 +569,11 @@ void lv_app_main(void)
 
     remove_old_markers();
     s_autosync = ms_exists(DEV_AUTOSYNC);
+    if (ms_exists(MS_NCM_REQUEST)) {          /* opened by the NetEase app's sync button */
+        ms_remove(MS_NCM_REQUEST);
+        s_autosync = true;
+        ms_log("musicsync: sync requested by NetEase");
+    }
     if (start_job(JOB_PLAN)) set_busy(true);
     else set_text(s_status, "无法启动扫描");
     ms_log("musicsync: framebuffer %p, font %s", hb_lv_framebuffer(), s_font_loaded ? "cjk" : "builtin");

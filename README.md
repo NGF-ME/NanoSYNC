@@ -25,6 +25,8 @@ iPod 上的 app 名为 **Music Sync**。
 
 3. 点 **SYNC**。完成后按提示重启 iPod（同时按住睡眠/唤醒键和主屏幕键，直到出现 Apple 标志），"音乐"里就是新的资料库。队列为空时点 SYNC（或右上角刷新按钮）会重新扫描。
 
+**网易云下载：** iPod 上装了 [NanoNCM](https://github.com/NGF-ME/NanoNCM) 的 NetEase app 时，在 NetEase 里“下载到本地”、还没进资料库的歌也会列入队列（显示在“网易云下载/”下，摘要里标出“网易云 N”），点 SYNC 一起加入。它们只会被添加，不会因为在 NetEase 里删除了下载而从资料库删除；加过的歌记在 `/Data/NetEase/ipod_library.txt`（与 NanoNCM 的 `tools/ipod_import.py` 共用，两边都不会重复添加）。标题、歌手、专辑取自 NetEase 保存的歌曲信息。FLAC 下载在 iPod 上无法转换，标为"不支持"。NetEase 的"下载管理"页有 **加入 iPod"音乐"** 按钮：它写入 `/Data/NetEase/musicsync.request` 和 `/Apps/.autolaunch`，按 Home 键后 Music Sync 自动打开，扫描完立即开始同步。
+
 一次最多处理 200 首（新增 + 更新），更多的歌会自动分成几轮依次同步，每一轮都完整写入并校验资料库。
 
 支持的格式：MP3、AAC（.m4a，非 DRM）、Apple Lossless（.m4a）、WAV（8/16 位 PCM）、AIFF（.aif/.aiff/.aifc 未压缩）。

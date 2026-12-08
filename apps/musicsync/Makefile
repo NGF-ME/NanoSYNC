@@ -22,7 +22,7 @@ SQLITE_DEFS := -DSQLITE_OS_OTHER=1 -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTE
     -DSQLITE_OMIT_COMPILEOPTION_DIAGS -DSQLITE_OMIT_EXPLAIN -DSQLITE_DEFAULT_LOOKASIDE=0,0 \
     -DSQLITE_MAX_MMAP_SIZE=0
 
-DEFS := -I$(MS)/src -I$(ROOT)/common/ipodlib -I$(ROOT)/third_party/sqlite -I$(OUT)/gen $(SQLITE_DEFS)
+DEFS := -I$(MS)/src -I$(NANONET)/include -I$(ROOT)/common/ipodlib -I$(ROOT)/third_party/sqlite -I$(OUT)/gen $(SQLITE_DEFS)
 include $(NANONET)/platform/mk/nano.mk
 
 # the characters of the app's own strings, whose glyphs are loaded at start

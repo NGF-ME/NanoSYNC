@@ -64,6 +64,7 @@ static ms_entry_t *entry_add(ms_plan_t *p)
 static void entry_free(ms_entry_t *e)
 {
     free(e->rel); free(e->title); free(e->artist); free(e->note); free(e->loc);
+    free(e->src); free(e->ncm_id);
     if (e->song) { ms_song_free(e->song); free(e->song); e->song = NULL; }
     memset(e, 0, sizeof *e);
 }
@@ -78,7 +79,11 @@ void ms_plan_free(ms_plan_t *p)
 static void recount(ms_plan_t *p)
 {
     memset(p->count, 0, sizeof p->count);
-    for (int i = 0; i < p->n; i++) p->count[p->e[i].st]++;
+    p->ncm_pending = 0;
+    for (int i = 0; i < p->n; i++) {
+        p->count[p->e[i].st]++;
+        if (p->e[i].ncm_id && p->e[i].st == MS_E_ADD) p->ncm_pending++;
+    }
 }
 
 bool ms_plan_has_work(const ms_plan_t *p)
@@ -228,7 +233,7 @@ static bool state_save(const ms_plan_t *p, const char *path, bool all_pids)
                     "# Do not edit. Deleting this file makes the app forget them (they then stay in the library).\n");
     for (int i = 0; i < p->n; i++) {
         const ms_entry_t *e = &p->e[i];
-        if (!e->pid || !e->loc) continue;
+        if (!e->pid || !e->loc || e->ncm_id) continue;    /* NetEase songs: MS_NCM_IMPORTED */
         if (e->st != MS_E_SYNCED && !all_pids) continue;
         char hx[17];
         ms_hex64((uint64_t)e->pid, hx);
@@ -315,6 +320,193 @@ static bool in_pids(int64_t pid, void *ud)
 }
 
 static bool same_loc(const char *a, const char *b) { return a && b && ms_str_ieq(a, b); }
+
+/* ================================================================ NetEase downloads */
+static bool ncm_id_ok(const char *s)
+{
+    size_t n = strlen(s);
+    if (!n || n > 20) return false;
+    for (size_t i = 0; i < n; i++) if (s[i] < '0' || s[i] > '9') return false;
+    return true;
+}
+
+/* the line of MS_NCM_IMPORTED for this id, or NULL */
+static const char *ncm_imported_line(const char *list, const char *id)
+{
+    size_t n = strlen(id);
+    for (const char *l = list; l && *l; ) {
+        if (!strncmp(l, id, n) && (l[n] == ' ' || l[n] == '\t')) return l;
+        l = strchr(l, '\n');
+        if (l) l++;
+    }
+    return NULL;
+}
+
+/* the queue shows "网易云下载/<title> - <artist>.mp3" ('/' in names would
+   look like folders) */
+static char *ncm_display(const char *title, const char *artist, const char *ext)
+{
+    ms_buf_t b = { 0 };
+    ms_buf_puts(&b, MS_NCM_PREFIX);
+    char t[600];
+    snprintf(t, sizeof t, "%s%s%s.%s", title ? title : "?", artist && *artist ? " - " : "", artist ? artist : "", ext);
+    for (const char *c = t; *c; c++) {
+        if (*c == '/') ms_buf_puts(&b, "\xEF\xBC\x8F");     /* U+FF0F fullwidth solidus */
+        else ms_buf_put(&b, c, 1);
+    }
+    ms_buf_put(&b, "", 1);
+    if (b.oom) { ms_buf_free(&b); return NULL; }
+    return (char *)b.p;
+}
+
+/* <id>.txt: title, artist, album, duration (ms), one per line */
+static void ncm_meta(const char *id, char *f[4])
+{
+    char path[96];
+    snprintf(path, sizeof path, MS_NCM_CACHE "/%s.txt", id);
+    uint32_t len;
+    char *t = (char *)ms_read_all(path, &len);
+    for (int i = 0; i < 4; i++) f[i] = NULL;
+    if (!t) return;
+    char *p = t;
+    for (int i = 0; i < 4 && p; i++) {
+        char *nl = strchr(p, '\n');
+        size_t n = nl ? (size_t)(nl - p) : strlen(p);
+        f[i] = ms_trim_dup(p, n);
+        p = nl ? nl + 1 : NULL;
+    }
+    free(t);
+}
+
+static void plan_netease(ms_plan_t *p, ms_lib_t *lib, pidlist_t *del, bool *aborted)
+{
+    uint32_t len;
+    char *idx = (char *)ms_read_all(MS_NCM_INDEX, &len);
+    if (!idx) return;
+    char *done = (char *)ms_read_all(MS_NCM_IMPORTED, &len);
+    int total = 0, k = 0;
+    for (const char *c = idx; *c; c++) total += *c == '\n';
+    char *save = NULL;
+    for (char *line = strtok_r(idx, "\n", &save); line && !*aborted; line = strtok_r(NULL, "\n", &save)) {
+        char id[24], ext[8];
+        unsigned rank = 0, kept = 0;
+        unsigned long size = 0, stamp = 0;
+        k++;
+        if (sscanf(line, "%23s %u %7s %lu %lu %u", id, &rank, ext, &size, &stamp, &kept) < 6 || !kept || !ncm_id_ok(id))
+            continue;
+        bool alnum = ext[0] != 0;
+        for (const char *c = ext; *c; c++) alnum = alnum && ((*c >= 'a' && *c <= 'z') || (*c >= '0' && *c <= '9'));
+        if (!alnum) continue;
+        char src[96];
+        snprintf(src, sizeof src, MS_NCM_CACHE "/%s.%s", id, ext);
+        int64_t sz = ms_fsize(src);
+        if (sz <= 0) continue;
+
+        char *meta[4];
+        ncm_meta(id, meta);
+        ms_entry_t *e = entry_add(p);
+        if (!e) { for (int i = 0; i < 4; i++) free(meta[i]); break; }
+        e->src = ms_strdup(src);
+        e->ncm_id = ms_strdup(id);
+        e->size = (uint32_t)sz;
+        e->rel = ncm_display(meta[0] ? meta[0] : id, meta[1], ext);
+        const char *rec = ncm_imported_line(done, id);
+        if (rec) {
+            /* added earlier (by this app or ipod_import.py): shown, never touched */
+            e->st = MS_E_SYNCED;
+            e->ncm_recorded = true;
+            e->title = meta[0]; meta[0] = NULL;
+            e->artist = meta[1]; meta[1] = NULL;
+            for (int i = 0; i < 4; i++) free(meta[i]);
+            continue;
+        }
+        progress("读取网易云下载", k, total);
+        if (cancelled()) {
+            e->st = MS_E_FAILED;
+            e->note = ms_strdup("已取消");
+            *aborted = true;
+            for (int i = 0; i < 4; i++) free(meta[i]);
+            break;
+        }
+        char why[160];
+        ms_song_t *song = calloc(1, sizeof *song);
+        if (!song) { e->st = MS_E_FAILED; e->note = ms_strdup("内存不足"); for (int i = 0; i < 4; i++) free(meta[i]); continue; }
+        if (!ms_song_read(src, song, why, sizeof why)) {
+            free(song);
+            e->st = MS_E_BAD;
+            e->note = ms_strdup(!strcmp(ext, "flac") ? "FLAC 无法在 iPod 上转换：请在 Mac 上用 NanoNCM 的 ipod_import.py 导入"
+                                                     : why);
+            e->title = meta[0]; meta[0] = NULL;
+            e->artist = meta[1]; meta[1] = NULL;
+            for (int i = 0; i < 4; i++) free(meta[i]);
+            continue;
+        }
+        /* the app's own record of the song beats the tags */
+        if (meta[0]) { free(song->title); song->title = meta[0]; meta[0] = NULL; song->title_from_name = false; }
+        if (meta[1]) { free(song->artist); song->artist = meta[1]; meta[1] = NULL; }
+        if (meta[2]) { free(song->album); song->album = meta[2]; meta[2] = NULL; }
+        for (int i = 0; i < 4; i++) free(meta[i]);
+        e->song = song;
+        e->title = ms_strdup(song->title);
+        e->artist = ms_strdup(song->artist);
+        if (ms_lib_find_skip(lib, song->title, song->artist, in_pids, del)) {
+            ms_song_free(song); free(song); e->song = NULL;
+            e->st = MS_E_DUP;
+            e->note = ms_strdup("资料库中已有同名歌曲");
+            continue;
+        }
+        const ms_entry_t *twin = NULL;
+        for (int j = 0; j < p->n - 1 && !twin; j++) {
+            const ms_entry_t *o = &p->e[j];
+            if ((o->st == MS_E_ADD || o->st == MS_E_UPDATE) && o->song &&
+                !strcmp(o->song->title ? o->song->title : "", song->title ? song->title : "") &&
+                !strcmp(o->song->artist ? o->song->artist : "", song->artist ? song->artist : "")) twin = o;
+        }
+        if (twin) {
+            char t[400];
+            snprintf(t, sizeof t, "与 %s 重复", twin->rel);
+            ms_song_free(song); free(song); e->song = NULL;
+            e->st = MS_E_DUP;
+            e->note = ms_strdup(t);
+            continue;
+        }
+        e->st = MS_E_ADD;
+    }
+    free(idx);
+    free(done);
+}
+
+/* after the library is written: add this round's NetEase songs to MS_NCM_IMPORTED */
+static void ncm_record(ms_plan_t *p)
+{
+    ms_buf_t b = { 0 };
+    int n = 0;
+    for (int i = 0; i < p->n; i++) {
+        ms_entry_t *e = &p->e[i];
+        if (!e->ncm_id || e->ncm_recorded || e->st != MS_E_SYNCED || !e->pid || !e->loc) continue;
+        char hx[17];
+        ms_hex64((uint64_t)e->pid, hx);
+        ms_buf_printf(&b, "%s %s %s\n", e->ncm_id, hx, e->loc);
+        e->ncm_recorded = true;
+        n++;
+    }
+    if (!n) { ms_buf_free(&b); return; }
+    uint32_t len = 0;
+    uint8_t *old = ms_read_all(MS_NCM_IMPORTED, &len);
+    ms_buf_t all = { 0 };
+    if (old && len) {
+        ms_buf_put(&all, old, len);
+        if (old[len - 1] != '\n') ms_buf_puts(&all, "\n");
+    }
+    ms_buf_put(&all, b.p, b.len);
+    if (all.oom || !ms_write_all(MS_NCM_IMPORTED, all.p, all.len))
+        logf_("警告：无法写入 %s（这些网易云下载下次可能显示为“已有”）", MS_NCM_IMPORTED);
+    else
+        logf_("已记录 %d 首网易云下载到 %s", n, MS_NCM_IMPORTED);
+    free(old);
+    ms_buf_free(&all);
+    ms_buf_free(&b);
+}
 
 bool ms_plan(ms_plan_t *p, const ms_cfg_t *cfg)
 {
@@ -437,6 +629,7 @@ bool ms_plan(ms_plan_t *p, const ms_cfg_t *cfg)
         }
         e->st = MS_E_ADD;
     }
+    if (!aborted) plan_netease(p, lib, &del, &aborted);
     /* songs whose file was removed from /Music */
     for (int i = 0; i < state.n; i++) {
         sent_t *s = &state.v[i];
@@ -762,7 +955,8 @@ bool ms_apply(ms_plan_t *p, const ms_cfg_t *cfg)
         if (cancelled()) { logf_("已取消，剩余歌曲未添加"); break; }
         ms_song_t *s = e->song;
         char loc[40], src[600], dst[120], stage[200];
-        snprintf(src, sizeof src, MS_MUSIC_DIR "/%s", e->rel);
+        if (e->src) snprintf(src, sizeof src, "%s", e->src);
+        else snprintf(src, sizeof src, MS_MUSIC_DIR "/%s", e->rel);
         snprintf(stage, sizeof stage, "复制 %d/%d", idx, total);
         progress(stage, idx - 1, total);
         /* the file may have changed since the plan */
@@ -879,6 +1073,7 @@ bool ms_apply(ms_plan_t *p, const ms_cfg_t *cfg)
     }
     p->lib_tracks = (int)expected;
     recount(p);
+    ncm_record(p);
     if (state_save(p, MS_STATE_FILE, false)) ms_remove(MS_STATE_NEW);
     else logf_("警告：无法写入 %s（已由 %s 保留记录）", MS_STATE_FILE, MS_STATE_NEW);
     p->added = added;

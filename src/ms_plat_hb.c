@@ -5,6 +5,13 @@
  * entry points as NanoApps' hb_fs.c) so that several readers can be open at
  * once, each with its own object and deblock cache, and so that write errors
  * are seen. Everything else goes through hb_fs_*.
+ *
+ * When the NanoNET service is running (NetEase / BT PAN were opened since
+ * boot), its threads may be using files at the same time: NanoNCM plays and
+ * downloads songs in the background. Neither hb_fs nor the firmware file
+ * calls may run in two tasks at once (a read in the UI task during a copy hung
+ * this app), so every call here then takes NanoNET's file lock, the one all of
+ * its and NanoNCM's file access goes through.
  */
 #include <string.h>
 #include <stdlib.h>
@@ -13,6 +20,7 @@
 #include "hb_sdk.h"
 #include "nano_os.h"
 #include "ms_plat.h"
+#include "nanonet.h"
 
 #define VOL_MAIN    0
 #define OBJ_BYTES   0x400      /* the firmware object is ~0x60; hb_fs.c found it writes past that */
@@ -35,6 +43,43 @@ typedef int  (*fobj_sync_fn) (void *o);
 #define FOBJ_TRUNC ((fobj_trunc_fn)(0x0841b09eu | 1u))
 #define FOBJ_SYNC  ((fobj_sync_fn) (0x0840718cu | 1u))
 
+/* ------------------------------------------------------------ NanoNET lock */
+static nano_mutex_t *g_lock;
+static bool g_lock_looked;
+
+/* the running NanoNET, as nanonet_client.c finds it (header + a heartbeat of
+   this boot); looked up once, before any other file access */
+static void find_lock(void)
+{
+    g_lock_looked = true;
+    char buf[48];
+    uint32_t n = hb_fs_exists(NANONET_LOC_PATH) ? hb_fs_read(NANONET_LOC_PATH, buf, sizeof buf - 1) : 0;
+    if (!n) return;
+    buf[n] = 0;
+    char *end;
+    uint32_t addr = (uint32_t)strtoul(buf, &end, 16), nonce = (uint32_t)strtoul(end, NULL, 16);
+    if (addr < 0x08000000u || addr >= 0x0c000000u - sizeof(nanonet_api_t) || (addr & 3u)) return;
+    nanonet_api_t *a = (nanonet_api_t *)(uintptr_t)addr;
+    if (a->magic != NANONET_MAGIC || a->self != a || a->nonce != nonce || a->size < sizeof(nanonet_api_t)) return;
+    for (int i = 0; i < 120; i++) {
+        uint32_t now = nano_ms(), alive = a->alive_ms;
+        if (alive <= now && now - alive < 1500) {
+            g_lock = a->fs_lock();
+            ms_log("plat: NanoNET running, sharing its file lock");
+            return;
+        }
+        if (alive > now + 50) return;                 /* from a previous boot */
+        nano_sleep_ms(25);
+    }
+}
+
+static void L(void)
+{
+    if (!g_lock_looked) find_lock();
+    if (g_lock) nano_mutex_lock(g_lock);
+}
+static void U(void) { if (g_lock) nano_mutex_unlock(g_lock); }
+
 /* one firmware file: object + 32-byte aligned deblock cache in one block */
 typedef struct { void *mem; uint8_t *obj, *cache; } fobj_t;
 
@@ -47,9 +92,12 @@ static bool fobj_open(fobj_t *f, const char *path, bool write)
     f->obj = f->cache + ((CACHE_BYTES + 31) & ~31u);
     memset(f->cache, 0, CACHE_BYTES);
     memset(f->obj, 0, OBJ_BYTES);
+    L();
     FOBJ_OPEN(f->obj, path, write ? 0 : 1, VOL_MAIN, 0x1000, 1, f->cache);
-    if (FOBJ_READY(f->obj)) return true;
-    FOBJ_CLOSE(f->obj);
+    bool ok = FOBJ_READY(f->obj) != 0;
+    if (!ok) FOBJ_CLOSE(f->obj);
+    U();
+    if (ok) return true;
     free(f->mem);
     f->mem = NULL;
     return false;
@@ -58,7 +106,9 @@ static bool fobj_open(fobj_t *f, const char *path, bool write)
 static void fobj_close(fobj_t *f)
 {
     if (!f->mem) return;
+    L();
     FOBJ_CLOSE(f->obj);
+    U();
     free(f->mem);
     f->mem = NULL;
 }
@@ -90,7 +140,10 @@ int32_t ms_rread(ms_reader_t *r, void *buf, uint32_t n)
             if ((int64_t)want > r->size - r->pos) want = (uint32_t)(r->size - r->pos);
         }
         uint64_t got64 = 0;   /* the firmware stores 64 bits here */
-        if (FOBJ_READ(r->f.obj, want, d + total, (uint32_t *)&got64) != 0) {
+        L();
+        int rc = FOBJ_READ(r->f.obj, want, d + total, (uint32_t *)&got64);
+        U();
+        if (rc != 0) {
             if (total) { r->eof = true; break; }
             return -1;
         }
@@ -169,7 +222,10 @@ bool ms_wwrite(const void *data, uint32_t n)
     while (n) {
         uint32_t chunk = n > IO_CHUNK ? IO_CHUNK : n;
         uint64_t put = 0;
-        if (FOBJ_WRITE(g_w.obj, chunk, p, (uint32_t *)&put) != 0 || (uint32_t)put != chunk) {
+        L();
+        int rc = FOBJ_WRITE(g_w.obj, chunk, p, (uint32_t *)&put);
+        U();
+        if (rc != 0 || (uint32_t)put != chunk) {
             g_wbad = true;
             return false;
         }
@@ -184,12 +240,17 @@ bool ms_wwrite(const void *data, uint32_t n)
 bool ms_wclose(void)
 {
     if (!g_w.mem) return false;
+    L();
     int rt = FOBJ_TRUNC(g_w.obj, g_wput);
     int rs = FOBJ_SYNC(g_w.obj);
+    U();
     fobj_close(&g_w);
     /* the size on disk is the real test that the file is complete */
+    L();
     uint32_t sz = hb_fs_size(g_wpath);
-    bool ok = !g_wbad && sz == g_wput && (g_wput || hb_fs_exists(g_wpath));
+    bool there = g_wput || hb_fs_exists(g_wpath);
+    U();
+    bool ok = !g_wbad && sz == g_wput && there;
     if (!ok) ms_log("write %s: %u of %u bytes (trunc %d sync %d)", g_wpath, (unsigned)sz, (unsigned)g_wput, rt, rs);
     return ok && readback_ok(g_wpath, g_wput, g_wcrc);
 }
@@ -197,8 +258,9 @@ bool ms_wclose(void)
 /* --------------------------------------------------------------- whole files */
 uint8_t *ms_read_all(const char *path, uint32_t *len)
 {
-    if (!hb_fs_exists(path)) return NULL;
-    uint32_t sz = hb_fs_size(path);
+    int64_t fsz = ms_fsize(path);
+    if (fsz < 0) return NULL;
+    uint32_t sz = (uint32_t)fsz;
     uint8_t *b = malloc(sz + 1);
     if (!b) return NULL;
     ms_reader_t *r = ms_ropen(path);
@@ -219,19 +281,23 @@ bool ms_write_all(const char *path, const void *data, uint32_t len)
 }
 
 /* ------------------------------------------------------------------ metadata */
-bool ms_exists(const char *path) { return hb_fs_exists(path); }
-bool ms_isdir(const char *path) { return hb_fs_exists(path) && hb_fs_is_dir(path); }
+bool ms_exists(const char *path) { L(); bool r = hb_fs_exists(path); U(); return r; }
+bool ms_isdir(const char *path) { L(); bool r = hb_fs_exists(path) && hb_fs_is_dir(path); U(); return r; }
 int64_t ms_fsize(const char *path)
 {
-    if (!hb_fs_exists(path) || hb_fs_is_dir(path)) return -1;
-    return hb_fs_size(path);
+    L();
+    int64_t r = !hb_fs_exists(path) || hb_fs_is_dir(path) ? -1 : (int64_t)hb_fs_size(path);
+    U();
+    return r;
 }
-bool ms_mkdir(const char *path) { return hb_fs_mkdir(path) || ms_isdir(path); }
+bool ms_mkdir(const char *path) { L(); bool r = hb_fs_mkdir(path); U(); return r || ms_isdir(path); }
 bool ms_remove(const char *path)
 {
-    if (!hb_fs_exists(path)) return true;
-    hb_fs_remove(path);
-    return !hb_fs_exists(path);
+    L();
+    if (hb_fs_exists(path)) hb_fs_remove(path);
+    bool r = !hb_fs_exists(path);
+    U();
+    return r;
 }
 
 /* --------------------------------------------------------------- directories */
@@ -242,7 +308,10 @@ ms_dir_t *ms_dopen(const char *path)
     if (!ms_isdir(path)) return NULL;
     ms_dir_t *d = calloc(1, sizeof *d);
     if (!d) return NULL;
-    if (!hb_fs_dir_open(&d->d, path, false)) { free(d); return NULL; }
+    L();
+    bool ok = hb_fs_dir_open(&d->d, path, false);
+    U();
+    if (!ok) { free(d); return NULL; }
     return d;
 }
 
@@ -250,7 +319,10 @@ bool ms_dnext(ms_dir_t *d, char *name, int cap, bool *is_dir)
 {
     for (;;) {
         bool dir = false;
-        if (!hb_fs_dir_next(&d->d, name, cap, &dir)) return false;
+        L();
+        bool more = hb_fs_dir_next(&d->d, name, cap, &dir);
+        U();
+        if (!more) return false;
         /* names come relative to the opened folder; keep the last component */
         char *slash = strrchr(name, '/');
         if (slash && slash[1]) memmove(name, slash + 1, strlen(slash + 1) + 1);
@@ -263,7 +335,9 @@ bool ms_dnext(ms_dir_t *d, char *name, int cap, bool *is_dir)
 void ms_dclose(ms_dir_t *d)
 {
     if (!d) return;
+    L();
     hb_fs_dir_close(&d->d);
+    U();
     free(d);
 }
 

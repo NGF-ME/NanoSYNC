@@ -28,6 +28,19 @@
 #define MS_GUID_FILE   "/Music/MISC/guid.txt"
 #define MS_NOT_SYNCED  "/Music/NOT_SYNCED.txt"
 
+/* Songs the NetEase app (NanoNCM) saved with "下载到本地": cache/index.txt
+   lines "<id> <rank> <ext> <size> <stamp> <kept>", tags in <id>.txt (title,
+   artist, album, duration). They are only ever added, never deleted, and are
+   recorded in ipod_library.txt ("<id> <pid hex> <location>"), the same record
+   NanoNCM's tools/ipod_import.py keeps, so neither tool adds one twice. */
+#define MS_NCM_CACHE    "/Data/NetEase/cache"
+#define MS_NCM_INDEX    MS_NCM_CACHE "/index.txt"
+#define MS_NCM_IMPORTED "/Data/NetEase/ipod_library.txt"
+#define MS_NCM_PREFIX   "网易云下载/"     /* shown as their folder in the queue */
+/* one-shot: the NetEase app's "同步到 iPod 音乐" button writes this together
+   with /Apps/.autolaunch; Music Sync then starts syncing by itself */
+#define MS_NCM_REQUEST  "/Data/NetEase/musicsync.request"
+
 typedef enum {
     MS_E_SYNCED,     /* in the library, added by this app */
     MS_E_DUP,        /* the library already has this song (not added by this app) */
@@ -48,12 +61,16 @@ typedef struct {
     int64_t pid;          /* library pid from the state file (SYNCED / UPDATE / DELETE) */
     char *loc;            /* its location ("F12/ABCD.mp3") */
     ms_song_t *song;      /* parsed tags (ADD / UPDATE only) */
+    char *src;            /* source file when not under /Music (NetEase downloads) */
+    char *ncm_id;         /* NetEase song id (decimal) for a NetEase download */
+    bool ncm_recorded;    /* already listed in MS_NCM_IMPORTED */
 } ms_entry_t;
 
 typedef struct {
     ms_entry_t *e;
     int n, cap;
     int count[MS_E_COUNT];
+    int ncm_pending;      /* NetEase downloads to add (also counted in count[]) */
     int lib_tracks;       /* tracks in the library */
     int added, deleted;   /* by the last apply */
     int deferred;         /* songs the last apply left for the next round (max_songs) */
