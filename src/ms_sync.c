@@ -212,7 +212,7 @@ static sent_t *state_find(state_t *s, const char *rel)
 {
     sent_t *any = NULL;
     for (int i = 0; i < s->n; i++)
-        if (s->v[i].rel && !strcmp(s->v[i].rel, rel)) {
+        if (s->v[i].rel && ms_str_ieq(s->v[i].rel, rel)) {     /* FAT names: case-insensitive */
             if (s->v[i].valid) return &s->v[i];
             if (!any) any = &s->v[i];
         }
@@ -358,7 +358,7 @@ bool ms_plan(ms_plan_t *p, const ms_cfg_t *cfg)
         sent_t *s = &state.v[i];
         if (!s->valid) continue;
         bool keep = false;
-        for (int k = 0; k < fs.n; k++) if (!strcmp(fs.v[k].rel, s->rel)) { keep = fs.v[k].size == s->size; break; }
+        for (int k = 0; k < fs.n; k++) if (ms_str_ieq(fs.v[k].rel, s->rel)) { keep = fs.v[k].size == s->size; break; }
         if (!keep && del.v) del.v[del.n++] = s->pid;
     }
 

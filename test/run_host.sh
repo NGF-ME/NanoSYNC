@@ -17,6 +17,10 @@ grep -q "signatures: OK" $W/1v.txt || fail sig
 
 echo "== 2. idempotent"
 $T "$V" $GUID plan | grep -q "待添加=0 待更新=0 待删除=0" || fail "replan has work"
+# FAT names are case-insensitive: the iPod lists short names in upper case, the Mac in lower case
+mv "$V/Music/d_aac.m4a" "$V/Music/D_AAC.M4A"
+$T "$V" $GUID plan | grep -q "待添加=0 待更新=0 待删除=0" || fail "a name in another case is a new file"
+mv "$V/Music/D_AAC.M4A" "$V/Music/d_aac.m4a"
 
 echo "== 3. delete + update + dup promotion"
 rm "$V/Music/a_cbr.mp3"
@@ -105,4 +109,22 @@ $VER "$R" $GUID > $W/7w.txt || fail verify7b
 grep -q "signatures: OK" $W/7w.txt || fail sig7
 $T "$R" $GUID plan | grep "^counts:" | grep -q "待添加=0 待更新=0 待删除=0" || fail "work left after 7"
 grep -q "c_v1.mp3 | R Title - R Artist" $W/7b.txt $W/7.txt || fail "update not applied"
+echo "== 8. an empty library: clear it (every song recorded as this app's), then add to it"
+E=$W/empty; rm -rf "$E"; cp -R "$ORIG" "$E"; mkdir -p $W/music8; mv "$E/Music/"* $W/music8/; mkdir -p "$E/Music/MISC"
+LD="$E/iPod_Control/iTunes/iTunes Library.itlp"
+{ echo "# all songs"; sqlite3 "$LD/Locations.itdb" "select printf('%016x', item_pid), file_size, location, 'X/' || item_pid from location" | tr '|' '\t'; echo "#end"; } > "$E/Music/MISC/synced.tsv"
+$T "$E" $GUID apply > $W/8a.txt 2>&1 || { tail -5 $W/8a.txt; fail "clear"; }
+$VER "$E" $GUID > $W/8av.txt || { cat $W/8av.txt; fail "verify clear"; }
+grep -q "signatures: OK" $W/8av.txt && grep -q "^items=0 locations=0 item_stats=0 cdb_mhit=0" $W/8av.txt || { cat $W/8av.txt; fail "not empty"; }
+[ -z "$(find "$E/iPod_Control/Music" -type f)" ] || fail "song files left"
+mv $W/music8/* "$E/Music/"
+$T "$E" $GUID apply > $W/8b.txt 2>&1 || { grep -a "msg\|cdb" $W/8b.txt; fail "add to empty"; }
+$VER "$E" $GUID > $W/8bv.txt || { cat $W/8bv.txt; fail "verify add"; }
+grep -q "signatures: OK" $W/8bv.txt || fail "sig add"
+added=$(grep -ao "新增 [0-9]* 首" $W/8b.txt | tail -1 | grep -o "[0-9]*")
+grep -q "^items=$added locations=$added item_stats=$added cdb_mhit=$added" $W/8bv.txt || { cat $W/8bv.txt; fail "counts after add ($added)"; }
+echo "   cleared, then added $added"
+rm "$E/Music/"*.* "$E/Music/Album/"*
+$T "$E" $GUID apply > $W/8c.txt 2>&1 || fail "clear again"
+$VER "$E" $GUID | grep -q "^items=0 locations=0 item_stats=0 cdb_mhit=0" || fail "not empty again"
 echo "ALL OK"

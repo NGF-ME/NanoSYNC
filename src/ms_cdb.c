@@ -267,17 +267,54 @@ static const struct { uint32_t ftype; uint8_t b90; const char *kind; } FMT[] = {
     [MS_KIND_AIFF] = { 0x41494646, 0x16, "AIFF 音频文件" },
 };
 
+/* A track header for a library with no track to copy: the fields every track
+   has in this firmware's libraries (written by iTunes and by earlier syncs
+   alike); add_track fills in the rest. */
+#define MHIT_HDR 0x270
+static uint8_t *empty_track_header(void)
+{
+    uint8_t *h = calloc(1, MHIT_HDR);
+    if (!h) return NULL;
+    memcpy(h, "mhit", 4);
+    ms_wr32le(h + 4, MHIT_HDR);
+    memset(h + 0x134, 0x80, 6);
+    h[0x168] = 1;
+    h[0x20c] = 2;
+    return h;
+}
+
+/* A master-playlist entry with no entry to copy: header and one type-100
+   mhod (position 0; add_track makes it 1) */
+#define MHIP_HDR 0x4c
+#define MHIP_TOTAL (MHIP_HDR + 0x2c)
+static uint8_t *empty_playlist_entry(void)
+{
+    uint8_t *e = calloc(1, MHIP_TOTAL);
+    if (!e) return NULL;
+    memcpy(e, "mhip", 4);
+    ms_wr32le(e + 4, MHIP_HDR);
+    ms_wr32le(e + 8, MHIP_TOTAL);
+    ms_wr32le(e + 12, 1);
+    uint8_t *m = e + MHIP_HDR;
+    memcpy(m, "mhod", 4);
+    ms_wr32le(m + 4, 0x18);
+    ms_wr32le(m + 8, 0x2c);
+    ms_wr32le(m + 12, 100);
+    return e;
+}
+
 bool ms_cdb_add_track(ms_cdb_t *c, int64_t pid, const ms_song_t *s, const char *location)
 {
     chunk_t *tl = tracks(c);
-    if (!tl || !tl->nkids) { ms_log("cdb: no template track"); return false; }
-    chunk_t *tmpl = tl->kids[0];
+    if (!tl) { ms_log("cdb: no track list"); return false; }
+    /* a copy of an existing track (one of a local file if there is one) */
+    chunk_t *tmpl = tl->nkids ? tl->kids[0] : NULL;
     for (int i = 0; i < tl->nkids; i++) if (tl->kids[i]->hdr > 0xa4 && tl->kids[i]->h[0xa4] == 2) { tmpl = tl->kids[i]; break; }
-    uint32_t hl = tmpl->hdr;
+    uint32_t hl = tmpl ? tmpl->hdr : MHIT_HDR;
     if (hl < 0xd4) { ms_log("cdb: template too short"); return false; }
-    uint8_t *h = malloc(hl);
+    uint8_t *h = tmpl ? malloc(hl) : empty_track_header();
     if (!h) return false;
-    memcpy(h, tmpl->h, hl);
+    if (tmpl) memcpy(h, tmpl->h, hl);
     uint32_t tid = next_id(c);
     uint32_t now = ms_unix_now() + 2082844800u;
     uint32_t n = (hl < 0x120 ? hl : 0x120) - 0x10;
@@ -340,12 +377,12 @@ bool ms_cdb_add_track(ms_cdb_t *c, int64_t pid, const ms_song_t *s, const char *
             if (pl->hdr <= 0x14 || pl->h[0x14] != 1) continue;
             chunk_t *last = NULL;
             for (int k = pl->nkids - 1; k >= 0; k--) if (!memcmp(pl->kids[k]->tag, "mhip", 4)) { last = pl->kids[k]; break; }
-            if (!last || last->hdr < 0x34) continue;
+            if (last && last->hdr < 0x34) continue;
             /* a copy of the last entry (header and mhods) with new ids */
-            uint32_t hdr = last->hdr, total = last->hlen;
-            uint8_t *ih = malloc(total);
+            uint32_t hdr = last ? last->hdr : MHIP_HDR, total = last ? last->hlen : MHIP_TOTAL;
+            uint8_t *ih = last ? malloc(total) : empty_playlist_entry();
             if (!ih) return false;
-            memcpy(ih, last->h, total);
+            if (last) memcpy(ih, last->h, total);
             ms_wr32le(ih + 0x14, next_id(c));
             ms_wr32le(ih + 0x18, tid);
             ms_wr32le(ih + 0x1c, now);
