@@ -8,6 +8,16 @@ iPod 上的 app 名为 **Music Sync**。
 
 运行在 [NanoApps](https://github.com/nfzerox/NanoApps) 上，只支持 RetailOS 1.1.2（39A10023），iPod 语言需设为 English（NanoApps 的要求）。
 
+## 安装
+
+前提：iPod 上已经装好 [NanoApps](https://github.com/nfzerox/NanoApps)。
+
+1. 从 [Releases](../../releases/latest) 页面下载 `NanoSYNC-<版本>.zip` 并解压。
+2. 把其中的 `Apps` 文件夹复制到 iPod 磁盘的根目录，与已有的 `Apps` 合并。安装包里已经带有中文字体，不需要另外安装 NanoNCM。
+3. 推出 iPod。主屏幕上会出现 **Music Sync**。
+
+升级时用新版本的 `Apps/MusicSync.nanoapp` 覆盖旧的即可。同步记录保存在 `/Music/MISC/`，升级后会保留。
+
 ## 用法
 
 1. 在电脑上打开 iPod 磁盘，把音乐放进根目录的 `Music` 文件夹（可以有子文件夹）。第一次运行 app 时这个文件夹会自动创建。
@@ -113,6 +123,7 @@ tools/mkcharset.py 提取界面文字的字符（构建时）
 ```bash
 make            # 构建 app（需要 arm-none-eabi-gcc 和 NanoApps）
 make deploy     # 打包并安装到 iPod（附带中文字体 cjk16.bin）
+make dist       # 生成发布包 packages/NanoSYNC-<版本>.zip
 ```
 
 在 Mac 上测试引擎（不需要 iPod）：准备一个包含 `iPod_Control/`（资料库和 iTunesCDB 的副本）和测试用 `Music/` 的文件夹，然后

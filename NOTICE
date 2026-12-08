@@ -3,6 +3,12 @@ Copyright 2026 The NanoSYNC Authors
 
 Licensed under the Apache License, Version 2.0 (see LICENSE).
 
+The release package also contains third-party components under their own
+licenses (none restricts commercial use); they are listed, with their full
+texts, in THIRD_PARTY_LICENSES.md. Notably the app links SQLite (public
+domain), LVGL (MIT), NanoApps (MIT) and NanoNET (Apache-2.0), and ships the
+Droid Sans Fallback font (Copyright Google, Apache-2.0) as cjk16.bin.
+
 This repository contains only NanoSYNC's own source. Building it uses parts of
 the nano7 workspace that are not included here and keep their own licenses:
 NanoNET (Apache-2.0, https://github.com/NGF-ME/NanoNET), which brings the libc,
