@@ -19,6 +19,7 @@
 #include "ms_font.h"
 #include "ms_charset.h"
 #include "ms_sync.h"
+#include "ms_util.h"
 #include "ms_plat.h"
 #include "ms_fw.h"
 
@@ -170,6 +171,14 @@ static void set_text(lv_obj_t *l, const char *t)
     lv_label_set_text(l, t);
 }
 
+/* Text for the screen: the firmware's directory listing can give names that
+   are not UTF-8 (bytes of a long name lost), which LVGL cannot draw */
+static void utf8_clean(char *o, size_t cap, const char *s)
+{
+    snprintf(o, cap, "%s", s);
+    ms_utf8_clean(o);
+}
+
 static void add_row(const ms_entry_t *e)
 {
     const state_ui_t *u = &STATE_UI[e->st];
@@ -183,17 +192,23 @@ static void add_row(const ms_entry_t *e)
     lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_remove_flag(row, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_flag(row, LV_OBJ_FLAG_EVENT_BUBBLE);
+    /* file name, then title/artist or the note, each as many lines as it needs */
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(row, 2, 0);
 
     lv_obj_t *tag = lv_label_create(row);
+    lv_obj_add_flag(tag, LV_OBJ_FLAG_IGNORE_LAYOUT);
     lv_label_set_text(tag, u->tag);
     lv_obj_set_style_text_color(tag, lv_color_hex(u->color), 0);
     lv_obj_align(tag, LV_ALIGN_LEFT_MID, -64, 0);
 
     const char *slash = strrchr(e->rel, '/');
+    char shown[300];
+    utf8_clean(shown, sizeof shown, slash ? slash + 1 : e->rel);
     lv_obj_t *name = lv_label_create(row);
     lv_obj_set_width(name, LV_PCT(100));
-    lv_label_set_long_mode(name, LV_LABEL_LONG_DOT);
-    lv_label_set_text(name, slash ? slash + 1 : e->rel);
+    lv_label_set_long_mode(name, LV_LABEL_LONG_WRAP);
+    lv_label_set_text(name, shown);
 
     char sub[300];
     if (e->note) snprintf(sub, sizeof sub, "%s", e->note);
@@ -204,12 +219,12 @@ static void add_row(const ms_entry_t *e)
         snprintf(sub + n, sizeof sub - n, "%s%.*s/", n ? "  ·  " : "", (int)(slash - e->rel), e->rel);
     }
     if (*sub) {
+        utf8_clean(shown, sizeof shown, sub);
         lv_obj_t *l2 = lv_label_create(row);
         lv_obj_set_width(l2, LV_PCT(100));
-        lv_label_set_long_mode(l2, LV_LABEL_LONG_DOT);
+        lv_label_set_long_mode(l2, LV_LABEL_LONG_WRAP);
         lv_obj_set_style_text_color(l2, lv_color_hex(C_DIM), 0);
-        lv_label_set_text(l2, sub);
-        lv_obj_align(l2, LV_ALIGN_TOP_LEFT, 0, lv_font_get_line_height(s_font) + 2);
+        lv_label_set_text(l2, shown);
     }
 }
 

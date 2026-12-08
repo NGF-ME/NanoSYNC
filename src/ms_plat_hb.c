@@ -64,12 +64,16 @@ static void fobj_close(fobj_t *f)
 }
 
 /* ------------------------------------------------------------------ readers */
-struct ms_reader { fobj_t f; bool eof; };
+/* The firmware fails a read that starts at the end of the file (instead of
+   returning 0 bytes), so a reader stops at the size it had when opened: a file
+   whose size is a multiple of the caller's buffer must not end in an error. */
+struct ms_reader { fobj_t f; bool eof; int64_t size, pos; };
 
 ms_reader_t *ms_ropen(const char *path)
 {
     ms_reader_t *r = calloc(1, sizeof *r);
     if (!r) return NULL;
+    r->size = ms_fsize(path);
     if (!fobj_open(&r->f, path, false)) { free(r); return NULL; }
     return r;
 }
@@ -81,6 +85,10 @@ int32_t ms_rread(ms_reader_t *r, void *buf, uint32_t n)
     while (total < n && !r->eof) {
         uint32_t want = n - total;
         if (want > IO_CHUNK) want = IO_CHUNK;
+        if (r->size >= 0) {
+            if (r->pos >= r->size) { r->eof = true; break; }
+            if ((int64_t)want > r->size - r->pos) want = (uint32_t)(r->size - r->pos);
+        }
         uint64_t got64 = 0;   /* the firmware stores 64 bits here */
         if (FOBJ_READ(r->f.obj, want, d + total, (uint32_t *)&got64) != 0) {
             if (total) { r->eof = true; break; }
@@ -88,6 +96,7 @@ int32_t ms_rread(ms_reader_t *r, void *buf, uint32_t n)
         }
         uint32_t got = (uint32_t)got64;
         total += got;
+        r->pos += got;
         if (got < want) r->eof = true;
     }
     return (int32_t)total;

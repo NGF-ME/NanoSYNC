@@ -48,6 +48,8 @@ const char *ms_ext(const char *name);           /* ".mp3" (points into name) or 
 int ms_utf8_put(char *o, uint32_t cp);           /* bytes written (1..4) */
 uint32_t ms_utf8_next(const char **s);           /* 0 at end; U+FFFD on bad input */
 bool ms_utf8_valid(const uint8_t *s, size_t n);
+/* in place: each run of bytes that are not UTF-8 becomes one '?'; true if it changed */
+bool ms_utf8_clean(char *s);
 size_t ms_utf8_to_utf16le(const char *s, uint8_t *out);   /* out may be NULL: returns bytes */
 
 /* 64-bit pid -> 16 hex digits and back */

@@ -451,6 +451,14 @@ bool ms_plan(ms_plan_t *p, const ms_cfg_t *cfg)
         e->size = s->size;
         ms_lib_track_info(lib, s->pid, &e->title, &e->artist);
     }
+    /* names the firmware's directory listing gave with bytes missing (seen
+       with some long names): the file still opens by that name, the user is
+       told and the screen shows '?' for the missing part */
+    for (int i = 0; i < p->n; i++) {
+        ms_entry_t *e = &p->e[i];
+        if (e->rel && !e->note && !ms_utf8_valid((const uint8_t *)e->rel, strlen(e->rel)))
+            set_note(e, "文件名没有读全（iPod 固件读长文件名的问题），建议在电脑上改短文件名");
+    }
     free(del.v);
     state_free(&state);
     ms_lib_close(lib);

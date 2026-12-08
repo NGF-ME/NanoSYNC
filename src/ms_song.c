@@ -1024,5 +1024,10 @@ bool ms_song_read(const char *path, ms_song_t *s, char *why, int cap)
         if (!s->title) s->title = ms_strdup(b);
         s->title_from_name = true;
     }
+    /* the library takes UTF-8 only: tags are decoded to it, but a file name
+       from the firmware's directory listing can have lost bytes */
+    char *strs[] = { s->title, s->artist, s->album, s->album_artist, s->genre, s->composer, s->comment,
+                     s->sort_title, s->sort_artist, s->sort_album, s->sort_album_artist };
+    for (unsigned i = 0; i < sizeof strs / sizeof strs[0]; i++) ms_utf8_clean(strs[i]);
     return true;
 }

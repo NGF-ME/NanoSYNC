@@ -273,3 +273,24 @@ void ms_cbuf_free(ms_cbuf_t *b)
     free(b->seg);
     memset(b, 0, sizeof *b);
 }
+
+bool ms_utf8_clean(char *s)
+{
+    if (!s) return false;
+    uint8_t *r = (uint8_t *)s, *w = (uint8_t *)s;
+    bool bad = false, changed = false;
+    while (*r) {
+        int k = *r < 0x80 ? 0 : (*r >= 0xC2 && *r < 0xE0) ? 1 : (*r & 0xF0) == 0xE0 ? 2 : (*r >= 0xF0 && *r < 0xF5) ? 3 : -1;
+        for (int j = 1; j <= k; j++) if ((r[j] & 0xC0) != 0x80) { k = -1; break; }
+        if (k < 0) {
+            if (!bad) *w++ = '?';
+            bad = changed = true;
+            r++;
+            continue;
+        }
+        bad = false;
+        for (int j = 0; j <= k; j++) *w++ = *r++;
+    }
+    *w = 0;
+    return changed;
+}

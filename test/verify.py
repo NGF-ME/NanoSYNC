@@ -22,7 +22,7 @@ missing = [l for (l,) in c.execute("SELECT location FROM loc.location")
            if not os.path.exists(os.path.join(vol, "iPod_Control", "Music", l))]
 print("missing files:", len(missing), missing[:5])
 print("orphans:", c.execute("SELECT COUNT(*) FROM item WHERE pid NOT IN (SELECT item_pid FROM loc.location)").fetchone()[0])
-for line in open(os.path.join(vol, "Music/MISC/synced.tsv"), encoding="utf-8"):
+for line in open(os.path.join(vol, "Music/MISC/synced.tsv"), encoding="utf-8", errors="surrogateescape"):
     if line.startswith("#") or line.count("\t") < 3: continue
     pid = int(line.split("\t")[0], 16)
     if pid >= 1 << 63: pid -= 1 << 64
